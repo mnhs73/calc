@@ -1,0 +1,179 @@
+name: build uroki
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/uroki.yml']
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm i -g @zeppos/zeus-cli@1.8.2
+      - name: write project
+        run: |
+          mkdir -p proj/page proj/app-side proj/assets/band-7 && cd proj
+          cat > app.json <<'EOF'
+          {
+            "configVersion": "v2",
+            "app": { "appId": 1093848, "appName": "Uroki", "appType": "app",
+              "version": { "code": 1, "name": "1.0.0" }, "icon": "icon.png",
+              "vender": "mnhs73", "description": "Timetable" },
+            "permissions": [],
+            "runtime": { "apiVersion": { "compatible": "1.0.0", "target": "1.0.1", "minVersion": "1.0.0" } },
+            "targets": { "band-7": {
+              "module": { "page": { "pages": ["page/index"] }, "app-side": { "path": "app-side/index" } },
+              "platforms": [
+                { "name": "amazfit-band7-nfc", "deviceSource": 252 },
+                { "name": "amazfit-band7", "deviceSource": 253 },
+                { "name": "amazfit-band7-w", "deviceSource": 254 } ],
+              "designWidth": 192 } },
+            "i18n": { "en-US": { "appName": "Uroki" }, "ru-RU": { "appName": "Уроки" } },
+            "defaultLanguage": "en-US"
+          }
+          EOF
+          cat > app.js <<'EOF'
+          App({ globalData: {}, onCreate() {}, onDestroy() {} });
+          EOF
+          cat > app-side/index.js <<'EOF'
+          AppSideService({ onInit() {}, onRun() {}, onDestroy() {} });
+          EOF
+          cat > page/index.js <<'EOF'
+          var T = [["8:00","8:25"],["8:30","9:10"],["9:15","9:55"],["10:00","10:40"],["10:50","11:30"],["11:35","12:15"],["12:20","13:00"],["13:05","13:45"]];
+          var S = [
+            [[0,"Разг. о важном"],[1,"Музыка"],[2,"История"],[3,"Труд"],[4,"Биология"],[5,"Алгебра"],[6,"Геометрия"],[7,"Физика"]],
+            [[1,"Алгебра"],[2,"Геометрия"],[3,"Чеч. язык"],[4,"Чеч. литература"],[5,"Физика"],[6,"Англ. язык"]],
+            [[1,"Рус. язык"],[2,"Рус. литература"],[3,"Чеч. язык"],[4,"Чеч. литература"],[5,"История"],[6,"Химия"]],
+            [[0,"Доп. урок"],[1,"Рус. язык"],[2,"История"],[3,"Информатика"],[4,"Биология"],[5,"Алгебра"],[6,"География"],[7,"Вер. и стат."]],
+            [[1,"Англ. язык"],[2,"Химия"],[3,"Физкультура"],[4,"География"],[5,"Рус. язык"],[6,"Рус. литература"]],
+            [],[]
+          ];
+          var D = ["Понедельник","Вторник","Среда","Четверг","Пятница","Суббота","Воскресенье"];
+
+          function mins(s){ var p = s.split(":"); return parseInt(p[0],10)*60 + parseInt(p[1],10); }
+          function weekday(y,m,d){ var t=[0,3,2,5,0,3,5,1,4,6,2,4]; if(m<3) y-=1;
+            var w=(y+Math.floor(y/4)-Math.floor(y/100)+Math.floor(y/400)+t[m-1]+d)%7; return (w+6)%7; }
+          function plural(n){ return n + " мин"; }
+
+          function status(day, now) {
+            var L = S[day];
+            if (!L.length) return ["Выходной", ""];
+            for (var i = 0; i < L.length; i++) {
+              var a = mins(T[L[i][0]][0]), b = mins(T[L[i][0]][1]);
+              if (now < a) {
+                if (i === 0) return ["До уроков " + plural(a-now), "Первый: " + L[0][1]];
+                return ["Перемена " + plural(a-now), "Дальше: " + L[i][1]];
+              }
+              if (now < b) return ["Идёт: " + L[i][1], "До конца " + plural(b-now)];
+            }
+            return ["Уроки закончились", "Конец в " + T[L[L.length-1][0]][1]];
+          }
+
+          var st = { day: 0, today: 0, now: 0 };
+          var W = { title: null, s1: null, s2: null, rows: [] };
+          var clock = null, tmr = null;
+
+          function readClock() {
+            st.today = weekday(clock.year, clock.month, clock.day);
+            st.now = clock.hour * 60 + clock.minute;
+          }
+
+          function draw() {
+            var L = S[st.day], isToday = st.day === st.today;
+            W.title.setProperty(hmUI.prop.MORE, { text: D[st.day] });
+            var s = isToday ? status(st.day, st.now) : [L.length ? "Уроков: " + L.length : "Выходной", L.length ? "Конец в " + T[L[L.length-1][0]][1] : ""];
+            W.s1.setProperty(hmUI.prop.MORE, { text: s[0], color: isToday ? 0xff9500 : 0xffffff });
+            W.s2.setProperty(hmUI.prop.MORE, { text: s[1] });
+            for (var r = 0; r < 8; r++) {
+              var w = W.rows[r], it = L[r];
+              var cur = false;
+              if (it && isToday) { var a = mins(T[it[0]][0]), b = mins(T[it[0]][1]); cur = st.now >= a && st.now < b; }
+              w.bg.setProperty(hmUI.prop.MORE, { x: 2, y: w.y, w: 188, h: 44, color: cur ? 0x7a4a00 : 0x000000 });
+              w.name.setProperty(hmUI.prop.MORE, { text: it ? it[0] + ". " + it[1] : "" });
+              w.time.setProperty(hmUI.prop.MORE, { text: it ? T[it[0]][0] + " – " + T[it[0]][1] : "", color: cur ? 0xffffff : 0x999999 });
+            }
+          }
+
+          function tick() { readClock(); draw(); }
+
+          Page({
+            build: function () {
+              clock = hmSensor.createSensor(hmSensor.id.TIME);
+              readClock();
+              st.day = st.today > 4 ? 0 : st.today;
+
+              hmUI.createWidget(hmUI.widget.FILL_RECT, { x: 0, y: 0, w: 192, h: 490, color: 0x000000 });
+              hmUI.createWidget(hmUI.widget.BUTTON, { x: 2, y: 14, w: 36, h: 40, radius: 10, normal_color: 0x333333, press_color: 0x666666,
+                text: "<", text_size: 24, color: 0xffffff, click_func: function () { st.day = (st.day + 6) % 7; draw(); } });
+              hmUI.createWidget(hmUI.widget.BUTTON, { x: 154, y: 14, w: 36, h: 40, radius: 10, normal_color: 0x333333, press_color: 0x666666,
+                text: ">", text_size: 24, color: 0xffffff, click_func: function () { st.day = (st.day + 1) % 7; draw(); } });
+              W.title = hmUI.createWidget(hmUI.widget.TEXT, { x: 38, y: 14, w: 116, h: 40, text: "", text_size: 17, color: 0xffffff,
+                align_h: hmUI.align.CENTER_H, align_v: hmUI.align.CENTER_V });
+              W.s1 = hmUI.createWidget(hmUI.widget.TEXT, { x: 4, y: 60, w: 184, h: 26, text: "", text_size: 18, color: 0xff9500,
+                align_h: hmUI.align.CENTER_H, align_v: hmUI.align.CENTER_V });
+              W.s2 = hmUI.createWidget(hmUI.widget.TEXT, { x: 4, y: 86, w: 184, h: 24, text: "", text_size: 16, color: 0xaaaaaa,
+                align_h: hmUI.align.CENTER_H, align_v: hmUI.align.CENTER_V });
+              for (var r = 0; r < 8; r++) {
+                var y = 116 + r * 46;
+                var bg = hmUI.createWidget(hmUI.widget.FILL_RECT, { x: 2, y: y, w: 188, h: 44, radius: 10, color: 0x000000 });
+                var name = hmUI.createWidget(hmUI.widget.TEXT, { x: 8, y: y + 1, w: 180, h: 24, text: "", text_size: 18, color: 0xffffff,
+                  align_h: hmUI.align.LEFT, align_v: hmUI.align.CENTER_V });
+                var time = hmUI.createWidget(hmUI.widget.TEXT, { x: 8, y: y + 23, w: 180, h: 20, text: "", text_size: 15, color: 0x999999,
+                  align_h: hmUI.align.LEFT, align_v: hmUI.align.CENTER_V });
+                W.rows.push({ y: y, bg: bg, name: name, time: time });
+              }
+              draw();
+              tmr = timer.createTimer(30000, 30000, tick, {});
+            },
+            onDestroy: function () { if (tmr) timer.stopTimer(tmr); }
+          });
+          EOF
+          python3 - <<'EOF'
+          import zlib,struct
+          w=h=80
+          def px(x,y):
+            dx,dy=x-39.5,y-39.5
+            if dx*dx+dy*dy>1600: return b'\0\0\0\0'
+            if 22<=x<58 and 22<=y<58 and (x-22)%13<10 and (y-22)%13<10: return b'\xff\xff\xff\xff'
+            return b'\x2e\x7d\xf6\xff'
+          raw=b''.join(b'\0'+b''.join(px(x,y) for x in range(w)) for y in range(h))
+          c=lambda t,d: struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d))
+          open('assets/band-7/icon.png','wb').write(b'\x89PNG\r\n\x1a\n'+c(b'IHDR',struct.pack('>IIBBBBB',w,h,8,6,0,0,0))+c(b'IDAT',zlib.compress(raw))+c(b'IEND',b''))
+          EOF
+      - name: zeus build
+        run: cd proj && CI=true zeus build && ls -la dist
+      - name: extract zpk
+        run: |
+          cd proj && mkdir z && cd z && unzip -o ../dist/*.zab && cd ..
+          python3 - <<'EOF'
+          import zipfile,json,io,glob,os
+          src=sorted(glob.glob('z/**/*.zpk',recursive=True))[0]
+          print('zpk:',src)
+          def fix(data):
+            zin=zipfile.ZipFile(io.BytesIO(data)); out=io.BytesIO(); zo=zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED)
+            for i in zin.infolist():
+              b=zin.read(i.filename)
+              if i.filename=='app.json':
+                j=json.loads(b); p=j.setdefault('packageInfo',{}); p['mode']='preview'; p['expiredTime']=2147483647
+                b=json.dumps(j,ensure_ascii=False).encode()
+              zo.writestr(i.filename,b)
+            zo.close(); return out.getvalue()
+          zin=zipfile.ZipFile(src); zo=zipfile.ZipFile('../uroki.zpk','w',zipfile.ZIP_DEFLATED)
+          for i in zin.infolist():
+            b=zin.read(i.filename)
+            if i.filename.endswith('.zip'): b=fix(b)
+            zo.writestr(i.filename,b); print(' ',i.filename,len(b))
+          zo.close()
+          EOF
+      - name: save
+        run: |
+          git config user.name build-bot
+          git config user.email build-bot@users.noreply.github.com
+          git add uroki.zpk
+          git commit -m "build uroki.zpk" || echo nothing
+          git pull --rebase
+          git push

@@ -1,0 +1,176 @@
+name: build prygun
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/prygun.yml']
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm i -g @zeppos/zeus-cli@1.8.2
+      - name: write project
+        run: |
+          mkdir -p proj/page proj/app-side proj/assets/band-7 && cd proj
+          cat > app.json <<'EOF'
+          {
+            "configVersion": "v2",
+            "app": { "appId": 1093849, "appName": "Prygun", "appType": "app",
+              "version": { "code": 1, "name": "1.0.0" }, "icon": "icon.png",
+              "vender": "mnhs73", "description": "Jump game" },
+            "permissions": [],
+            "runtime": { "apiVersion": { "compatible": "1.0.0", "target": "1.0.1", "minVersion": "1.0.0" } },
+            "targets": { "band-7": {
+              "module": { "page": { "pages": ["page/index"] }, "app-side": { "path": "app-side/index" } },
+              "platforms": [
+                { "name": "amazfit-band7-nfc", "deviceSource": 252 },
+                { "name": "amazfit-band7", "deviceSource": 253 },
+                { "name": "amazfit-band7-w", "deviceSource": 254 } ],
+              "designWidth": 192 } },
+            "i18n": { "en-US": { "appName": "Prygun" }, "ru-RU": { "appName": "Прыгун" } },
+            "defaultLanguage": "en-US"
+          }
+          EOF
+          cat > app.js <<'EOF'
+          App({ globalData: {}, onCreate() {}, onDestroy() {} });
+          EOF
+          cat > app-side/index.js <<'EOF'
+          AppSideService({ onInit() {}, onRun() {}, onDestroy() {} });
+          EOF
+          cat > page/index.js <<'EOF'
+          var SW = 192, SH = 490, R = 11, PX = 52, PW = 40, GAP = 150, SPACE = 130, SPEED = 3, G = 0.55, JUMP = -7.2;
+          var st = { y: 200, vy: 0, run: false, over: false, score: 0, best: 0 };
+          var pipes = [], ball, scoreW, msgW, msg2W, loop = null;
+
+          function rnd(a, b) { return a + Math.floor(Math.random() * (b - a)); }
+          function setPipe(p, x) {
+            p.x = x; p.top = rnd(70, SH - GAP - 70); p.passed = false;
+            p.a.setProperty(hmUI.prop.MORE, { x: x, y: 0, w: PW, h: p.top });
+            p.b.setProperty(hmUI.prop.MORE, { x: x, y: p.top + GAP, w: PW, h: SH - p.top - GAP });
+          }
+          function loadBest() { try { st.best = hmFS.SysProGetInt("prygun_best") || 0; } catch (e) { st.best = 0; } }
+          function saveBest() { try { hmFS.SysProSetInt("prygun_best", st.best); } catch (e) {} }
+          function show(m1, m2) {
+            msgW.setProperty(hmUI.prop.MORE, { text: m1 });
+            msg2W.setProperty(hmUI.prop.MORE, { text: m2 });
+          }
+          function reset() {
+            st.y = 200; st.vy = 0; st.score = 0; st.over = false; st.run = false;
+            for (var i = 0; i < pipes.length; i++) setPipe(pipes[i], SW + 40 + i * SPACE);
+            ball.setProperty(hmUI.prop.MORE, { center_x: PX, center_y: st.y, radius: R, color: 0xffd23f });
+            scoreW.setProperty(hmUI.prop.MORE, { text: "0" });
+            show("Прыгун", "Нажми, чтобы\nначать\n\nРекорд: " + st.best);
+          }
+          function gameOver() {
+            st.over = true; st.run = false;
+            if (st.score > st.best) { st.best = st.score; saveBest(); }
+            ball.setProperty(hmUI.prop.MORE, { center_x: PX, center_y: st.y, radius: R, color: 0xff5a5f });
+            show("Конец!", "Счёт: " + st.score + "\nРекорд: " + st.best + "\n\nНажми ещё раз");
+          }
+          function tap() {
+            if (st.over) { reset(); return; }
+            if (!st.run) { st.run = true; show("", ""); }
+            st.vy = JUMP;
+          }
+          function hit(p) {
+            if (PX + R < p.x || PX - R > p.x + PW) return false;
+            return st.y - R < p.top || st.y + R > p.top + GAP;
+          }
+          function step() {
+            if (!st.run) return;
+            st.vy += G; st.y += st.vy;
+            if (st.y < R) { st.y = R; st.vy = 0; }
+            var maxX = 0, i, p;
+            for (i = 0; i < pipes.length; i++) if (pipes[i].x > maxX) maxX = pipes[i].x;
+            for (i = 0; i < pipes.length; i++) {
+              p = pipes[i]; p.x -= SPEED;
+              if (p.x < -PW) { setPipe(p, maxX + SPACE); maxX = p.x; continue; }
+              p.a.setProperty(hmUI.prop.MORE, { x: p.x, y: 0, w: PW, h: p.top });
+              p.b.setProperty(hmUI.prop.MORE, { x: p.x, y: p.top + GAP, w: PW, h: SH - p.top - GAP });
+              if (!p.passed && p.x + PW < PX - R) { p.passed = true; st.score++; scoreW.setProperty(hmUI.prop.MORE, { text: String(st.score) }); }
+              if (hit(p)) { gameOver(); return; }
+            }
+            if (st.y + R >= SH) { st.y = SH - R; gameOver(); return; }
+            ball.setProperty(hmUI.prop.MORE, { center_x: PX, center_y: st.y, radius: R, color: 0xffd23f });
+          }
+
+          Page({
+            build: function () {
+              try { hmSetting.setBrightScreen(600); } catch (e) {}
+              loadBest();
+              var bg = hmUI.createWidget(hmUI.widget.FILL_RECT, { x: 0, y: 0, w: SW, h: SH, color: 0x14213d });
+              bg.addEventListener(hmUI.event.CLICK_DOWN, tap);
+              for (var i = 0; i < 3; i++) {
+                var a = hmUI.createWidget(hmUI.widget.FILL_RECT, { x: SW, y: 0, w: PW, h: 10, radius: 8, color: 0x8e7dff });
+                var b = hmUI.createWidget(hmUI.widget.FILL_RECT, { x: SW, y: 300, w: PW, h: 10, radius: 8, color: 0x8e7dff });
+                a.addEventListener(hmUI.event.CLICK_DOWN, tap); b.addEventListener(hmUI.event.CLICK_DOWN, tap);
+                pipes.push({ a: a, b: b, x: SW, top: 100, passed: false });
+              }
+              ball = hmUI.createWidget(hmUI.widget.CIRCLE, { center_x: PX, center_y: 200, radius: R, color: 0xffd23f });
+              scoreW = hmUI.createWidget(hmUI.widget.TEXT, { x: 0, y: 18, w: SW, h: 50, text: "0", text_size: 40, color: 0xffffff,
+                align_h: hmUI.align.CENTER_H, align_v: hmUI.align.CENTER_V });
+              msgW = hmUI.createWidget(hmUI.widget.TEXT, { x: 0, y: 250, w: SW, h: 44, text: "", text_size: 32, color: 0xffd23f,
+                align_h: hmUI.align.CENTER_H, align_v: hmUI.align.CENTER_V });
+              msg2W = hmUI.createWidget(hmUI.widget.TEXT, { x: 0, y: 296, w: SW, h: 130, text: "", text_size: 20, color: 0xffffff,
+                align_h: hmUI.align.CENTER_H, align_v: hmUI.align.TOP, text_style: hmUI.text_style.WRAP });
+              msgW.addEventListener(hmUI.event.CLICK_DOWN, tap); msg2W.addEventListener(hmUI.event.CLICK_DOWN, tap);
+              scoreW.addEventListener(hmUI.event.CLICK_DOWN, tap); ball.addEventListener(hmUI.event.CLICK_DOWN, tap);
+              reset();
+              loop = timer.createTimer(0, 40, step, {});
+            },
+            onDestroy: function () {
+              if (loop) timer.stopTimer(loop);
+              try { hmSetting.setBrightScreenCancel(); } catch (e) {}
+            }
+          });
+          EOF
+          python3 - <<'EOF'
+          import zlib,struct
+          w=h=80
+          def px(x,y):
+            dx,dy=x-39.5,y-39.5
+            if dx*dx+dy*dy>1600: return b'\0\0\0\0'
+            if 22<=x<58 and 22<=y<58 and (x-22)%13<10 and (y-22)%13<10: return b'\xff\xff\xff\xff'
+            return b'\x8e\x7d\xff\xff'
+          raw=b''.join(b'\0'+b''.join(px(x,y) for x in range(w)) for y in range(h))
+          c=lambda t,d: struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d))
+          open('assets/band-7/icon.png','wb').write(b'\x89PNG\r\n\x1a\n'+c(b'IHDR',struct.pack('>IIBBBBB',w,h,8,6,0,0,0))+c(b'IDAT',zlib.compress(raw))+c(b'IEND',b''))
+          EOF
+      - name: zeus build
+        run: cd proj && CI=true zeus build && ls -la dist
+      - name: extract zpk
+        run: |
+          cd proj && mkdir z && cd z && unzip -o ../dist/*.zab && cd ..
+          python3 - <<'EOF'
+          import zipfile,json,io,glob,os
+          src=sorted(glob.glob('z/**/*.zpk',recursive=True))[0]
+          print('zpk:',src)
+          def fix(data):
+            zin=zipfile.ZipFile(io.BytesIO(data)); out=io.BytesIO(); zo=zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED)
+            for i in zin.infolist():
+              b=zin.read(i.filename)
+              if i.filename=='app.json':
+                j=json.loads(b); p=j.setdefault('packageInfo',{}); p['mode']='preview'; p['expiredTime']=2147483647
+                b=json.dumps(j,ensure_ascii=False).encode()
+              zo.writestr(i.filename,b)
+            zo.close(); return out.getvalue()
+          zin=zipfile.ZipFile(src); zo=zipfile.ZipFile('../prygun.zpk','w',zipfile.ZIP_DEFLATED)
+          for i in zin.infolist():
+            b=zin.read(i.filename)
+            if i.filename.endswith('.zip'): b=fix(b)
+            zo.writestr(i.filename,b); print(' ',i.filename,len(b))
+          zo.close()
+          EOF
+      - name: save
+        run: |
+          git config user.name build-bot
+          git config user.email build-bot@users.noreply.github.com
+          git add prygun.zpk
+          git commit -m "build prygun.zpk" || echo nothing
+          git pull --rebase
+          git push
